@@ -1,7 +1,7 @@
 'use strict'
 
 /* eslint-env jest */
-const { describe, it, beforeEach, after } = require('node:test')
+const { describe, it, before, after } = require('node:test')
 const compose = require('..')
 const assert = require('assert')
 
@@ -14,6 +14,40 @@ function isPromise (x) {
 }
 
 function testBaseFunctionality () {
+  it('should run middleware added between calls to the same composition', async () => {
+    const stack = []
+    const run = compose(stack)
+    let calls = 0
+
+    await run({})
+    stack[0] = () => { calls++ }
+    await run({})
+
+    assert.strictEqual(calls, 1)
+  })
+
+  it('should compose functions and arrays in argument order', async () => {
+    const first = async (ctx, next) => {
+      ctx.value = 'first'
+      await next()
+    }
+    const second = ctx => { ctx.value += ' second' }
+    const ctx = {}
+
+    await compose(first, [second])(ctx)
+    assert.strictEqual(ctx.value, 'first second')
+  })
+
+  it('should read replacements and removals from the same stack', async () => {
+    const stack = [() => 'original']
+    const run = compose(stack)
+
+    stack[0] = () => 'replacement'
+    assert.strictEqual(await run({}), 'replacement')
+    stack.length = 0
+    assert.strictEqual(await run({}), undefined)
+  })
+
   it('should work', async () => {
     const arr = []
     const stack = []
@@ -43,7 +77,7 @@ function testBaseFunctionality () {
     })
 
     await compose(stack)({})
-    assert.deepStrictEqual(arr.sort(), [1, 2, 3, 4, 5, 6])
+    assert.deepStrictEqual(arr, [1, 2, 3, 4, 5, 6])
   })
 
   it('should be able to be called twice', () => {
@@ -86,7 +120,7 @@ function testBaseFunctionality () {
     })
   })
 
-  it('should create next functions that return a Promise', function () {
+  it('should create next functions that return a Promise', async function () {
     const stack = []
     const arr = []
     for (let i = 0; i < 5; i++) {
@@ -97,8 +131,9 @@ function testBaseFunctionality () {
       })
     }
 
-    compose(stack)({})
+    await compose(stack)({})
 
+    assert.strictEqual(arr.length, stack.length)
     for (const next of arr) {
       assert(isPromise(next), 'one of the functions next is not a Promise')
     }
@@ -113,6 +148,9 @@ function testBaseFunctionality () {
   })
 
   it('should only accept middleware as functions', () => {
+    const sparse = []
+    sparse.length = 1
+    assert.throws(() => compose(sparse), TypeError)
     const badTypes = [1, true, 'string', {}, undefined, Symbol('test')];
     [...badTypes, []].forEach((badType) => {
       assert.throws(() => compose([badType]), TypeError)
@@ -133,6 +171,17 @@ function testBaseFunctionality () {
 
     await compose(stack)({})
     assert(called)
+  })
+
+  it('should reject when reading middleware from the live stack throws', async () => {
+    const stack = [() => {}]
+    const run = compose(stack)
+    const error = new Error('middleware lookup failed')
+    Object.defineProperty(stack, 0, {
+      get () { throw error }
+    })
+
+    await assert.rejects(run({}), err => err === error)
   })
 
   it('should reject on errors in middleware', () => {
@@ -300,6 +349,46 @@ function testBaseFunctionality () {
     }
   })
 
+  it('should track next() independently for overlapping calls', async () => {
+    const run = compose([(ctx, next) => next()])
+    const first = run({}, async () => 'first')
+    const second = run({}, async () => 'second')
+
+    assert.strictEqual(await second, 'second')
+    assert.strictEqual(await first, 'first')
+  })
+
+  it('should reject a second next() without running downstream twice', async () => {
+    let calls = 0
+    const run = compose([
+      async (ctx, next) => {
+        await next()
+        await next()
+      },
+      () => { calls++ }
+    ])
+
+    await assert.rejects(run({}), /next\(\) called multiple times/)
+    assert.strictEqual(calls, 1)
+  })
+
+  it('should reject a second next() while the first is pending', async () => {
+    let release
+    const pending = new Promise(resolve => { release = resolve })
+    const run = compose([
+      async (ctx, next) => {
+        const first = next()
+        const duplicate = assert.rejects(next(), /next\(\) called multiple times/)
+        release()
+        await first
+        await duplicate
+      },
+      () => pending
+    ])
+
+    await run({})
+  })
+
   it('should not get stuck on the passed in next', () => {
     const middleware = [(ctx, next) => {
       ctx.middleware++
@@ -315,6 +404,7 @@ function testBaseFunctionality () {
       return next()
     }).then(() => {
       assert.strictEqual(ctx.middleware, 1)
+      assert.strictEqual(ctx.next, 1)
     })
   })
 }
@@ -322,19 +412,6 @@ function testBaseFunctionality () {
 function testDevErrors () {
   it('should only accept middleware as functions', () => {
     assert.throws(() => compose([{}]), TypeError)
-  })
-
-  it('should throw if next() is called multiple times', () => {
-    return compose([
-      async (ctx, next) => {
-        await next()
-        await next()
-      }
-    ])({}).then(() => {
-      throw new Error('boom')
-    }, (err) => {
-      assert(/multiple times/.test(err.message))
-    })
   })
 
   it('should detect disconnected promise chains', async () => {
@@ -354,22 +431,26 @@ function testDevErrors () {
     )
   })
 }
-describe('Koa Compose', function () {
-  const OLD_ENV = process.env
 
-  beforeEach(() => {
-    delete require.cache[require.resolve('..')] // Most important - it clears the cache
-    process.env = { ...OLD_ENV, NODE_ENV: 'production' } // Make a copy
+function useEnvironment (mode) {
+  const original = process.env
+
+  before(() => {
+    process.env = { ...original, NODE_ENV: mode } // Make a copy
   })
 
   after(() => {
-    process.env = OLD_ENV // Restore old environment
+    process.env = original // Restore old environment
   })
+}
 
+describe('Koa Compose', function () {
+  useEnvironment('production')
   testBaseFunctionality()
 })
 
 describe('Koa Compose - Dev', function () {
+  useEnvironment('development')
   testBaseFunctionality()
   testDevErrors()
 })

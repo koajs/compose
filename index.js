@@ -1,20 +1,5 @@
 'use strict'
 
-/**
- * @param {Array} middleware
- * @return {Function}
- */
-const composeSlim = (middleware) => async (ctx, next) => {
-  const dispatch = (i) => async () => {
-    const fn = i === middleware.length
-      ? next
-      : middleware[i]
-    if (!fn) return
-    return await fn(ctx, dispatch(i + 1))
-  }
-  return dispatch(0)()
-}
-
 /** @typedef {import("koa").Middleware} Middleware */
 
 /**
@@ -28,42 +13,74 @@ const composeSlim = (middleware) => async (ctx, next) => {
  */
 
 const compose = (...middleware) => {
-  const funcs = middleware.flat()
+  const singleStack = middleware.length === 1 && Array.isArray(middleware[0])
+  const funcs = singleStack ? middleware[0] : middleware.flat()
 
   for (const fn of funcs) {
     if (typeof fn !== 'function') throw new TypeError('Middleware must be composed of functions!')
   }
 
-  if (process.env.NODE_ENV === 'production') return composeSlim(funcs)
+  const production = process.env.NODE_ENV === 'production'
+  const run = production ? composeSlim(funcs) : composeDev(funcs)
+  return run
+}
 
-  return async (ctx, next) => {
-    const dispatch = async (i) => {
-      const fn = i === funcs.length
-        ? next
-        : funcs[i]
-      if (!fn) return
+/**
+ * @param {Array} middleware
+ * @return {Function}
+ */
+const composeSlim = (middleware) => (ctx, next) => {
+  let index = -1
+  const result = dispatch(0)
+  return result
 
-      let nextCalled = false
-      let nextResolved = false
-      const nextProxy = async () => {
-        if (nextCalled) throw Error('next() called multiple times')
-        nextCalled = true
-        try {
-          return await dispatch(i + 1)
-        } finally {
-          nextResolved = true
-        }
-      }
-      const result = await fn(ctx, nextProxy)
-      if (nextCalled && !nextResolved) {
-        throw Error(
-          'Middleware resolved before downstream.\n\tYou are probably missing an await or return'
-        )
-      }
-      return result
+  function dispatch (i) {
+    const repeated = i <= index
+    if (repeated) {
+      const duplicate = Promise.reject(new Error('next() called multiple times'))
+      return duplicate
     }
-    return dispatch(0)
+    index = i
+    try {
+      const fn = i === middleware.length ? next : middleware[i]
+      const value = fn ? fn(ctx, dispatch.bind(null, i + 1)) : undefined
+      const pending = Promise.resolve(value)
+      return pending
+    } catch (err) {
+      const rejected = Promise.reject(err)
+      return rejected
+    }
   }
+}
+
+const composeDev = (middleware) => async (ctx, next) => {
+  const dispatch = async (i) => {
+    const fn = i === middleware.length ? next : middleware[i]
+    if (!fn) return
+
+    let nextCalled = false
+    let nextResolved = false
+    const nextProxy = async () => {
+      if (nextCalled) throw Error('next() called multiple times')
+      nextCalled = true
+      try {
+        const downstream = await dispatch(i + 1)
+        return downstream
+      } finally {
+        nextResolved = true
+      }
+    }
+    const result = await fn(ctx, nextProxy)
+    const disconnected = nextCalled && !nextResolved
+    if (disconnected) {
+      throw Error(
+        'Middleware resolved before downstream.\n\tYou are probably missing an await or return'
+      )
+    }
+    return result
+  }
+  const result = dispatch(0)
+  return result
 }
 
 /**
