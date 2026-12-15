@@ -26,7 +26,7 @@ function testBaseFunctionality () {
     assert.strictEqual(calls, 1)
   })
 
-  it('should compose functions and arrays in argument order', async () => {
+  it('should compose functions and nested arrays in argument order', async () => {
     const first = async (ctx, next) => {
       ctx.value = 'first'
       await next()
@@ -34,8 +34,12 @@ function testBaseFunctionality () {
     const second = ctx => { ctx.value += ' second' }
     const ctx = {}
 
-    await compose(first, [second])(ctx)
+    await compose(first, [[second]])(ctx)
     assert.strictEqual(ctx.value, 'first second')
+
+    const nested = {}
+    await compose([[first, [second]]])(nested)
+    assert.strictEqual(nested.value, 'first second')
   })
 
   it('should read replacements and removals from the same stack', async () => {
@@ -143,6 +147,7 @@ function testBaseFunctionality () {
     return Promise.all([
       compose()({}),
       compose([])({}),
+      compose([[]])({}),
       compose([], [])({})
     ])
   })
@@ -151,12 +156,15 @@ function testBaseFunctionality () {
     const sparse = []
     sparse.length = 1
     assert.throws(() => compose(sparse), TypeError)
-    const badTypes = [1, true, 'string', {}, undefined, Symbol('test')];
-    [...badTypes, []].forEach((badType) => {
-      assert.throws(() => compose([badType]), TypeError)
-    })
+    assert.throws(() => compose([[sparse]]), TypeError)
+    assert.throws(() => compose(sparse, () => {}), TypeError)
+    sparse[1] = [() => {}]
+    assert.throws(() => compose(sparse), TypeError)
+    const badTypes = [1, true, 'string', {}, undefined, Symbol('test')]
     badTypes.forEach((badType) => {
       assert.throws(() => compose(badType), TypeError)
+      assert.throws(() => compose([badType]), TypeError)
+      assert.throws(() => compose([[badType]]), TypeError)
     })
   })
 
@@ -173,14 +181,19 @@ function testBaseFunctionality () {
     assert(called)
   })
 
-  it('should reject when reading middleware from the live stack throws', async () => {
-    const stack = [() => {}]
-    const run = compose(stack)
+  it('should read middleware once at composition and reject a later lookup error', async () => {
+    const stack = []
     const error = new Error('middleware lookup failed')
+    let read = false
     Object.defineProperty(stack, 0, {
-      get () { throw error }
+      get () {
+        if (read) throw error
+        read = true
+        return () => {}
+      }
     })
 
+    const run = compose(stack)
     await assert.rejects(run({}), err => err === error)
   })
 
