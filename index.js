@@ -14,7 +14,7 @@
 
 const compose = (...middleware) => {
   const singleStack = middleware.length === 1 && Array.isArray(middleware[0])
-  const funcs = singleStack ? middleware[0] : middleware.flat()
+  const funcs = singleStack ? /** @type {Middleware[]} */ (middleware[0]) : middleware.flat()
 
   for (const fn of funcs) {
     if (typeof fn !== 'function') throw new TypeError('Middleware must be composed of functions!')
@@ -26,14 +26,18 @@ const compose = (...middleware) => {
 }
 
 /**
- * @param {Array} middleware
- * @return {Function}
+ * @param {Middleware[]} middleware
+ * @return {Middleware}
  */
 const composeSlim = (middleware) => (ctx, next) => {
   let index = -1
   const result = dispatch(0)
   return result
 
+  /**
+   * @param {number} i
+   * @return {Promise<unknown>}
+   */
   function dispatch (i) {
     const repeated = i <= index
     if (repeated) {
@@ -53,7 +57,9 @@ const composeSlim = (middleware) => (ctx, next) => {
   }
 }
 
+/** @type {typeof composeSlim} */
 const composeDev = (middleware) => async (ctx, next) => {
+  /** @param {number} i */
   const dispatch = async (i) => {
     const fn = i === middleware.length ? next : middleware[i]
     if (!fn) return
