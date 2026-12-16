@@ -1,28 +1,51 @@
 'use strict'
 
-/** @typedef {import("koa").Middleware} Middleware */
+/**
+ * @typedef {import("koa").Middleware} Middleware
+ * @typedef {(Middleware | MiddlewareStack)[]} MiddlewareStack
+ */
 
 /**
  * Compose `middleware` returning
  * a fully valid middleware comprised
  * of all those which are passed.
  *
- * @param {...(Middleware | Middleware[])} middleware
+ * @param {...(Middleware | MiddlewareStack)} middleware
  * @return {Middleware}
  * @api public
  */
 
 const compose = (...middleware) => {
-  const singleStack = middleware.length === 1 && Array.isArray(middleware[0])
-  const funcs = singleStack ? /** @type {Middleware[]} */ (middleware[0]) : middleware.flat()
-
-  for (const fn of funcs) {
-    if (typeof fn !== 'function') throw new TypeError('Middleware must be composed of functions!')
-  }
+  const [first] = middleware
+  const singleStack = middleware.length === 1 && Array.isArray(first)
+  const stack = singleStack ? first : middleware
+  /** @type {Middleware[]} */
+  const flat = []
+  const nested = collect(stack, flat)
+  const funcs = nested ? flat : /** @type {Middleware[]} */ (stack)
 
   const production = process.env.NODE_ENV === 'production'
   const run = production ? composeSlim(funcs) : composeDev(funcs)
   return run
+}
+
+/**
+ * @param {MiddlewareStack} stack
+ * @param {Middleware[]} funcs
+ * @return {boolean} Whether the stack contained nested arrays.
+ */
+function collect (stack, funcs) {
+  let nested = false
+  for (const fn of stack) {
+    if (Array.isArray(fn)) {
+      nested = true
+      collect(fn, funcs)
+      continue
+    }
+    if (typeof fn !== 'function') throw new TypeError('Middleware must be composed of functions!')
+    funcs[funcs.length] = fn
+  }
+  return nested
 }
 
 /**
