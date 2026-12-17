@@ -14,6 +14,34 @@ function isPromise (x) {
 }
 
 function testBaseFunctionality () {
+  it('should keep each stack live when passed to map', async () => {
+    const stacks = [[() => 'first'], [() => 'second']]
+    const [first, second] = stacks.map(compose)
+
+    stacks[0][0] = () => 'updated'
+    assert.strictEqual(await first({}), 'updated')
+    assert.strictEqual(await second({}), 'second')
+  })
+
+  it('should keep each stack live when passed to Array.from', async () => {
+    const stacks = [[() => 'first'], []]
+    const [first, second] = Array.from(stacks, compose)
+
+    stacks[1][0] = () => 'added'
+    assert.strictEqual(await first({}), 'first')
+    assert.strictEqual(await second({}), 'added')
+  })
+
+  it('should reject invalid mapper arguments', () => {
+    const stack = [() => {}]
+    assert.throws(() => compose(stack, -1), TypeError)
+    assert.throws(() => compose(stack, 0.5), TypeError)
+    assert.throws(() => compose(stack, '0'), TypeError)
+    assert.throws(() => compose(stack, 0, {}), TypeError)
+    assert.throws(() => compose(stack, 0, [() => {}]), TypeError)
+    assert.throws(() => compose(stack, 0, [stack], null), TypeError)
+  })
+
   it('should run middleware added between calls to the same composition', async () => {
     const stack = []
     const run = compose(stack)
@@ -36,6 +64,10 @@ function testBaseFunctionality () {
 
     await compose(first, [[second]])(ctx)
     assert.strictEqual(ctx.value, 'first second')
+
+    const mixed = {}
+    await compose([first], second, [])(mixed)
+    assert.strictEqual(mixed.value, 'first second')
 
     const nested = {}
     await compose([[first, [second]]])(nested)
@@ -427,22 +459,38 @@ function testDevErrors () {
     assert.throws(() => compose([{}]), TypeError)
   })
 
-  it('should detect disconnected promise chains', async () => {
-    const middleware = [
-      (ctx, next) => next(),
-      (ctx, next) => {
-        next()
-      },
-      async (ctx, next) => {
-        await wait(1)
-        return next()
-      }
-    ]
-    await assert.rejects(
-      compose(middleware)({}),
-      /resolved before downstream/
-    )
+  it('should warn when middleware returns before downstream finishes', async t => {
+    const warn = t.mock.method(process, 'emitWarning', () => {})
+    await checkEarlyReturn()
+    assert.strictEqual(warn.mock.callCount(), 1)
+    assert.match(warn.mock.calls[0].arguments[0], /resolved before downstream/)
   })
+}
+
+async function checkEarlyReturn () {
+  let release
+  const pending = new Promise(resolve => { release = resolve })
+  let downstream
+  const run = compose([
+    (ctx, next) => next(),
+    (ctx, next) => {
+      downstream = next()
+      return 'upstream'
+    },
+    () => pending
+  ])
+  try {
+    assert.strictEqual(await run({}), 'upstream')
+  } finally {
+    release('downstream')
+  }
+  assert.strictEqual(await downstream, 'downstream')
+}
+
+async function checkSilentReturn (t) {
+  const warn = t.mock.method(process, 'emitWarning', () => {})
+  await checkEarlyReturn()
+  assert.strictEqual(warn.mock.callCount(), 0)
 }
 
 function useEnvironment (mode) {
@@ -460,6 +508,12 @@ function useEnvironment (mode) {
 describe('Koa Compose', function () {
   useEnvironment('production')
   testBaseFunctionality()
+  it('should return while downstream is pending without warning', checkSilentReturn)
+})
+
+describe('Koa Compose - Default', function () {
+  useEnvironment()
+  it('should return without warning when NODE_ENV is unset', checkSilentReturn)
 })
 
 describe('Koa Compose - Dev', function () {
