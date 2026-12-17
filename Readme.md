@@ -4,7 +4,6 @@
 [![NPM version][npm-image]][npm-url]
 [![Node.js CI](https://github.com/koajs/compose/actions/workflows/node.js.yml/badge.svg?branch=master&event=push)](https://github.com/koajs/compose/actions/workflows/node.js.yml)
 [![Test coverage][codecov-image]][codecov-url]
-[![Dependency Status][david-image]][david-url]
 [![License][license-image]][license-url]
 [![Downloads][downloads-image]][downloads-url]
 
@@ -12,19 +11,34 @@
 
 ## Installation
 
-```js
-$ npm install koa-compose
+```sh
+npm install koa-compose
 ```
 
 ## Maintainers
 
-- Lead: @jonathanong [@jongleberry](https://twitter.com/jongleberry)
+- [@jonathanong](https://github.com/jonathanong) (lead) · [@jongleberry](https://twitter.com/jongleberry) on X
 
 ## API
 
-### fn = compose([a, b, c, ...])
+### `compose(...middleware)`
 
-  Compose the given middleware and return middleware.
+`compose` combines an array of functions into a single Koa middleware function.
+Arrays can be nested. Starting in 4.3.0, you can also pass functions and arrays
+as separate arguments.
+
+```js
+const compose = require('koa-compose')
+
+compose([a, b, c])
+compose(a, b, c)
+compose(a, [b, [c]])
+```
+
+In all three examples, `next()` passes control from `a` to `b` and from `b` to `c`.
+
+With `NODE_ENV=development`, `koa-compose` warns if middleware finishes before
+`next()` settles, usually because an `await` or `return` is missing.
 
 ## License
 
@@ -32,11 +46,9 @@ $ npm install koa-compose
 
 [npm-image]: https://img.shields.io/npm/v/koa-compose.svg?style=flat-square
 [npm-url]: https://npmjs.org/package/koa-compose
-[codecov-image]: https://img.shields.io/codecov/c/github/koajs/compose/next.svg?style=flat-square
+[codecov-image]: https://img.shields.io/codecov/c/github/koajs/compose/master.svg?style=flat-square
 [codecov-url]: https://codecov.io/github/koajs/compose
-[david-image]: http://img.shields.io/david/koajs/compose.svg?style=flat-square
-[david-url]: https://david-dm.org/koajs/compose
-[license-image]: http://img.shields.io/npm/l/koa-compose.svg?style=flat-square
+[license-image]: https://img.shields.io/npm/l/koa-compose.svg?style=flat-square
 [license-url]: LICENSE
-[downloads-image]: http://img.shields.io/npm/dm/koa-compose.svg?style=flat-square
+[downloads-image]: https://img.shields.io/npm/dm/koa-compose.svg?style=flat-square
 [downloads-url]: https://npmjs.org/package/koa-compose
