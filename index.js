@@ -17,16 +17,29 @@
 
 const compose = (...middleware) => {
   const [first] = middleware
-  const singleStack = middleware.length === 1 && Array.isArray(first)
+  const singleStack = Array.isArray(first) && (middleware.length === 1 || isMapCall(middleware))
   const stack = singleStack ? first : middleware
   /** @type {Middleware[]} */
   const flat = []
   const nested = collect(stack, flat)
   const funcs = nested ? flat : /** @type {Middleware[]} */ (stack)
 
-  const production = process.env.NODE_ENV === 'production'
-  const run = production ? composeSlim(funcs) : composeDev(funcs)
+  const development = process.env.NODE_ENV === 'development'
+  const run = development ? composeDev(funcs) : composeSlim(funcs)
   return run
+}
+
+/**
+ * Array.from passes (stack, index). Array.prototype.map also passes the source array.
+ * @param {unknown[]} args
+ */
+function isMapCall (args) {
+  const [stack, index, stacks] = args
+  const validIndex = typeof index === 'number' && Number.isSafeInteger(index) && index >= 0
+  if (!validIndex) return false
+  if (args.length === 2) return true
+  const matches = args.length === 3 && Array.isArray(stacks) && stacks[index] === stack
+  return matches
 }
 
 /**
@@ -102,7 +115,7 @@ const composeDev = (middleware) => async (ctx, next) => {
     const result = await fn(ctx, nextProxy)
     const disconnected = nextCalled && !nextResolved
     if (disconnected) {
-      throw Error(
+      process.emitWarning(
         'Middleware resolved before downstream.\n\tYou are probably missing an await or return'
       )
     }
