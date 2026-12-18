@@ -1,7 +1,10 @@
 {
   "name": "koa-compose",
   "description": "compose Koa middleware",
-  "repository": "koajs/compose",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/koajs/compose.git"
+  },
   "version": "4.2.0",
   "keywords": [
     "koa",
@@ -14,6 +17,7 @@
   "devDependencies": {
     "@types/koa": "^3.0.6",
     "c8": "10.1.3",
+    "release-it": "21.1.3",
     "snazzy": "^9.0.0",
     "standard": "^16.0.4"
   },
@@ -21,7 +25,35 @@
     "test": "node --test",
     "test:coverage": "c8 --reporter=lcov --reporter=text-summary node --test",
     "lint": "standard",
-    "lint:fix": "standard --fix | snazzy"
+    "lint:fix": "standard --fix | snazzy",
+    "release": "bash scripts/release.sh",
+    "release:check": "bash scripts/release.sh check",
+    "release:dry": "bash scripts/release.sh --dry-run",
+    "release:patch": "bash scripts/release.sh patch",
+    "release:patch:dry": "bash scripts/release.sh patch --dry-run",
+    "release:minor": "bash scripts/release.sh minor",
+    "release:minor:dry": "bash scripts/release.sh minor --dry-run",
+    "release:major": "bash scripts/release.sh major",
+    "release:major:dry": "bash scripts/release.sh major --dry-run",
+    "release:alpha": "bash scripts/release.sh alpha",
+    "release:alpha:dry": "bash scripts/release.sh alpha --dry-run",
+    "release:beta": "bash scripts/release.sh beta",
+    "release:beta:dry": "bash scripts/release.sh beta --dry-run",
+    "release:tag": "bash scripts/release.sh tag",
+    "release:tag:dry": "bash scripts/release.sh tag --dry-run"
+  },
+  "release-it": {
+    "git": {
+      "requireBranch": "release/v*",
+      "requireUpstream": false,
+      "commitMessage": "chore(release): v${version}",
+      "tag": false,
+      "pushRepo": "origin",
+      "pushArgs": ["--no-follow-tags"]
+    },
+    "npm": {
+      "publish": false
+    }
   },
   "license": "MIT"
 }

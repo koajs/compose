@@ -2,9 +2,9 @@ name: Node.js CI
 
 on:
   push:
-    branch: master
+    branches: [master]
   pull_request:
-    branch: master
+    branches: [master]
 
 jobs:
   build:
@@ -24,6 +24,9 @@ jobs:
     - run: npm ci
     - run: npm run lint
     - run: npm run test:coverage
+    - name: Test release retries
+      if: matrix.node-version == '24.x'
+      run: bash test/release.sh
     - name: Upload coverage to Codecov
       uses: codecov/codecov-action@v5
       with:

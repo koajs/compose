@@ -5,18 +5,18 @@ Releases after 4.3.0 are listed on
 4.3.0
 =====
 
-Compared with 4.1.0, the last version on npm. The `v4.2.0` git tag (2020)
-was never published to npm, and its one change was reverted.
+Changes since 4.1.0. Version [4.2.0](https://www.npmjs.com/package/koa-compose/v/4.2.0)
+was deprecated after it broke updates to flat middleware arrays (#106).
+That change was reverted.
 
- * accept middleware as separate arguments as well as an array:
+ * accept middleware as separate arguments as well as an array, for example
    `compose(a, b, c)` and `compose(a, [b, [c]])`. Calling `compose` with
    something other than an array no longer throws
    `Middleware stack must be an array!` (#149)
- * flatten nested middleware arrays to any depth (#199). A nested array is
-   read once, when `compose` is called; a flat array is still read on every
-   request, as in 4.1.0
- * keep `stacks.map(compose)` and `Array.from(stacks, compose)` composing each
-   stack, not the map callback's index and source array (#200)
+ * flatten nested middleware arrays to any depth when `compose` is called
+   (#199). Flat arrays are still read on every request, as in 4.1.0
+ * ignore the callback index and source array when composing each stack
+   with `stacks.map(compose)` or `Array.from(stacks, compose)` (#200)
  * with `NODE_ENV=development`, emit a process warning when a middleware
    finishes before the `next()` it called has settled, usually a missing
    `await` or `return` (#148, #196, #200)

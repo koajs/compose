@@ -1,49 +1,51 @@
-# Releases koa-compose: bumps the version on master, publishes it to npm with
-# trusted publishing (OIDC, no npm token), then creates the GitHub release.
-#
-# Start it from the Actions tab ("Release" > "Run workflow") and pick the bump.
-# If a later job fails, use "Re-run failed jobs". Do not start a new run: that
-# bumps the version again and leaves a tag with nothing published under it.
 name: Release
 
 on:
-  workflow_dispatch:
-    inputs:
-      bump:
-        description: Version bump
-        type: choice
-        required: true
-        default: patch
-        options: [patch, minor, major]
+  push:
+    tags: ['v*.*.*']
 
 permissions: {}
 
 concurrency:
   group: release
-  cancel-in-progress: false
+  queue: max
 
 jobs:
-  prepare:
+  pack:
+    if: github.event.created && github.repository == 'koajs/compose'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
-      contents: write
+      actions: read
+      contents: read
     outputs:
-      sha: ${{ steps.bump.outputs.sha }}
-      version: ${{ steps.bump.outputs.version }}
+      dist-tag: ${{ steps.version.outputs.dist-tag }}
+      integrity: ${{ steps.pack.outputs.integrity }}
     steps:
-      - name: Check RELEASE_TOKEN is set
-        env:
-          RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
-        run: |
-          if [ -z "$RELEASE_TOKEN" ]; then
-            echo "::error::The RELEASE_TOKEN secret is not set. It must be a token that may push to master."
-            exit 1
-          fi
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          ref: master
-          token: ${{ secrets.RELEASE_TOKEN }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify protected tag and release commit
+        id: version
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF_PROTECTED" = true
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/master
+          version=$(jq -er 'select(.name == "koa-compose") | .version' package.json)
+          previous=$(git show HEAD^:package.json | jq -er .version)
+          test "$GITHUB_REF_NAME" = "v$version"
+          test "$version" != "$previous"
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta)\.[0-9]+)?$ ]]; then
+            echo "::error::Expected a stable, alpha or beta version."
+            exit 1
+          fi
+          echo "dist-tag=${BASH_REMATCH[2]:-latest}" >> "$GITHUB_OUTPUT"
+      - name: Check release environment protection
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/release.sh check
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: 24
@@ -51,73 +53,142 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm run lint
       - run: npm test
-      - id: bump
-        env:
-          BUMP: ${{ inputs.bump }}
+      - name: Pack and check package contents
+        id: pack
         run: |
           set -euo pipefail
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          npm version "$BUMP" --no-git-tag-version
-          version="$(node -p "require('./package.json').version")"
-          git commit --all --message "chore(release): v$version"
-          git tag --annotate "v$version" --message "v$version"
-          git push --atomic origin HEAD:master "v$version"
-          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
+          npm pack --ignore-scripts --json > pack.json
+          integrity=$(jq -er '.[] | select(
+            [.files[].path] | sort == ["LICENSE","Readme.md","index.js","package.json"]
+          ) | .integrity' pack.json)
+          echo "integrity=$integrity" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: npm-package
+          path: koa-compose-*.tgz
+          if-no-files-found: error
 
   publish:
-    needs: prepare
+    needs: pack
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    environment: release
+    env: &package
+      DIST_TAG: ${{ needs.pack.outputs.dist-tag }}
+      INTEGRITY: ${{ needs.pack.outputs.integrity }}
     permissions:
       contents: read
       id-token: write
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          ref: ${{ needs.prepare.outputs.sha }}
-          persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: 24
           registry-url: https://registry.npmjs.org
           package-manager-cache: false
-      - name: Check npm supports trusted publishing
-        run: |
-          version="$(npm --version)"
-          echo "npm $version"
-          if [ "$(printf '%s\n' 11.5.1 "$version" | sort -V | head -1)" != 11.5.1 ]; then
-            echo "::error::npm $version is older than 11.5.1, the first version that publishes with OIDC."
-            exit 1
-          fi
-      - name: Publish to npm
-        env:
-          VERSION: ${{ needs.prepare.outputs.version }}
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: npm-package
+      - name: Verify tarball
         run: |
           set -euo pipefail
-          if [ -n "$(npm view "koa-compose@$VERSION" version 2>/dev/null)" ]; then
-            echo "koa-compose@$VERSION is already on npm; skipping publish."
+          printf '%s\n' 11.5.1 "$(npm --version)" | sort -VC
+          version="${GITHUB_REF_NAME#v}"
+          tarball="koa-compose-$version.tgz"
+          digest=$(openssl dgst -sha512 -binary "$tarball" | openssl base64 -A)
+          test "sha512-$digest" = "$INTEGRITY"
+      - &fetch-registry
+        name: Fetch current npm metadata
+        run: |
+          curl -fsS --retry 3 -H 'Cache-Control: no-cache' -o metadata.json https://registry.npmjs.org/koa-compose
+      - &check-registry
+        name: Check release order and existing package integrity
+        id: registry
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          published=$(jq -er --arg v "$version" '.versions | objects | has($v) | tostring' metadata.json)
+          tagged=$(jq -er --arg tag "$DIST_TAG" '.["dist-tags"] | objects | .[$tag] // "unset"' metadata.json)
+          newest="$version"
+          if [[ "$tagged" != unset ]]; then
+            # Version sort is numeric for these same-channel stable, alpha.N and beta.N versions.
+            [[ "$tagged" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta)\.[0-9]+)?$ ]] || exit 1
+            test "${BASH_REMATCH[2]:-latest}" = "$DIST_TAG"
+            newest=$(printf '%s\n' "$version" "$tagged" | sort -V | tail -1)
+          fi
+          if [[ "$published" == false ]]; then
+            if [[ "$GITHUB_JOB" != publish ]]; then
+              echo "::error::koa-compose@$version is missing from npm. Check the registry before retrying."
+              exit 1
+            fi
+            if [[ "$newest" != "$version" || "$tagged" == "$version" ]]; then
+              echo "::error::Refusing to move npm tag $DIST_TAG from $tagged to $version."
+              exit 1
+            fi
+            echo "publish=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          npm publish --access public
+          existing=$(jq -er --arg v "$version" '.versions[$v].dist.integrity' metadata.json)
+          if [[ "$existing" != "$INTEGRITY" ]]; then
+            echo "::error::koa-compose@$version on npm differs from the release tarball."
+            exit 1
+          fi
+          latest=false
+          if [[ "$newest" != "$version" ]]; then
+            jq -e --arg v "$tagged" '.versions | has($v)' metadata.json >/dev/null
+            echo "::notice::Verified koa-compose@$version. Leaving $DIST_TAG at $tagged."
+          elif [[ "$tagged" != "$version" ]]; then
+            echo "::error::Expected npm tag $DIST_TAG to point to $version. Found $tagged. Check npm before retrying."
+            exit 1
+          elif [[ "$DIST_TAG" == latest ]]; then
+            latest=true
+          fi
+          echo "latest=$latest" >> "$GITHUB_OUTPUT"
+      - &verify-tag
+        name: Verify the release tag still points to the packed commit
+        id: verify-tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          current=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF" --jq .sha)
+          if [[ "$current" != "$GITHUB_SHA" ]]; then
+            echo "::error::$GITHUB_REF no longer points to $GITHUB_SHA."
+            exit 1
+          fi
+      - name: Publish verified tarball to npm with OIDC
+        if: steps.registry.outputs.publish == 'true'
+        run: |
+          set -euo pipefail
+          npm publish "koa-compose-${GITHUB_REF_NAME#v}.tgz" --ignore-scripts --access public --tag "$DIST_TAG"
 
   github-release:
-    needs: [prepare, publish]
+    needs: [pack, publish]
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    env: *package
     permissions:
       contents: write
     steps:
+      - *fetch-registry
+      - *check-registry
+      - *verify-tag
       - name: Create GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG: v${{ needs.prepare.outputs.version }}
+          MARK_LATEST: ${{ steps.registry.outputs.latest }}
         run: |
           set -euo pipefail
-          if gh release view "$TAG" > /dev/null 2>&1; then
-            echo "Release $TAG already exists; skipping."
+          if draft=$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft); then
+            if [[ "$draft" != false ]]; then
+              echo "::error::Review and publish the $GITHUB_REF_NAME draft on GitHub before rerunning this job."
+              exit 1
+            fi
+            echo "Release $GITHUB_REF_NAME already exists."
             exit 0
           fi
-          gh release create "$TAG" --verify-tag --generate-notes --title "$TAG"
+          [[ "$MARK_LATEST" == true || "$MARK_LATEST" == false ]] || exit 1
+          args=(--verify-tag --generate-notes --title "$GITHUB_REF_NAME" --latest="$MARK_LATEST")
+          if [[ "$DIST_TAG" != latest ]]; then args+=(--prerelease); fi
+          if [[ "$GITHUB_REF_NAME" == v4.3.0 ]]; then args+=(--notes-start-tag 4.1.0); fi
+          gh release create "$GITHUB_REF_NAME" "${args[@]}"
