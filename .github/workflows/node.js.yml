@@ -13,7 +13,7 @@ jobs:
 
     strategy:
       matrix:
-        node-version: [18.x, 20.x, 22.x, 24.x]
+        node-version: [22.x, 24.x, 26.x]
 
     steps:
     - uses: actions/checkout@v4
@@ -24,6 +24,12 @@ jobs:
     - run: npm ci
     - run: npm run lint
     - run: npm run test:coverage
+    - name: Check package contents
+      if: matrix.node-version == '24.x'
+      run: |
+        npm pack --dry-run --ignore-scripts --json | jq -e '
+          .[] | [.files[].path] | sort == ["LICENSE","Readme.md","dispatch.js","index.d.ts","index.js","package.json"]
+        '
     - name: Test release retries
       if: matrix.node-version == '24.x'
       run: bash test/release.sh

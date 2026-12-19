@@ -1,3 +1,8 @@
 node_modules
 coverage
+/.test
 *.log
+/index.js
+/index.d.ts
+/dispatch.js
+/dispatch.d.ts

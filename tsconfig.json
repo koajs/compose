@@ -1,0 +1,11 @@
+{
+  "compilerOptions": {
+    "target": "ES2018",
+    "module": "Node16",
+    "types": ["node"],
+    "strict": true,
+    "declaration": true,
+    "noEmitOnError": true
+  },
+  "files": ["index.ts"]
+}

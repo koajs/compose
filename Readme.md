@@ -11,9 +11,13 @@
 
 ## Installation
 
+`koa-compose` v5 requires Node.js 22 or later.
+
 ```sh
 npm install koa-compose
 ```
+
+For Node.js 18 or 20, install `koa-compose@4`.
 
 ## Maintainers
 
@@ -39,8 +43,19 @@ compose(a, [b, [c]])
 
 In all three examples, `next()` passes control from `a` to `b` and from `b` to `c`.
 
+If you pass a single flat array, later changes to it affect subsequent calls.
+`compose` flattens nested arrays once, so later changes to them have no effect.
+
+TypeScript declarations are included. Use `import compose = require('koa-compose')`
+to infer the combined middleware context in all three examples.
+
 With `NODE_ENV=development`, `koa-compose` warns if middleware finishes before
 `next()` settles, usually because an `await` or `return` is missing.
+
+## Testing
+
+Run `npm test` for unit and type checks. Run `npm run bench` to compare dispatch
+through 1, 10, and 50 middleware functions in production and development.
 
 ## License
 
