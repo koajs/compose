@@ -1,4 +1,29 @@
 
+Releases after 4.3.0 are listed on
+[GitHub Releases](https://github.com/koajs/compose/releases).
+
+4.3.0
+=====
+
+Changes since 4.1.0. Version [4.2.0](https://www.npmjs.com/package/koa-compose/v/4.2.0)
+was deprecated after it broke updates to flat middleware arrays (#106).
+That change was reverted.
+
+ * accept middleware as separate arguments as well as an array, for example
+   `compose(a, b, c)` and `compose(a, [b, [c]])`. Calling `compose` with
+   something other than an array no longer throws
+   `Middleware stack must be an array!` (#149)
+ * flatten nested middleware arrays to any depth when `compose` is called
+   (#199). Flat arrays are still read on every request, as in 4.1.0
+ * ignore the callback index and source array when composing each stack
+   with `stacks.map(compose)` or `Array.from(stacks, compose)` (#200)
+ * with `NODE_ENV=development`, emit a process warning when a middleware
+   finishes before the `next()` it called has settled, usually a missing
+   `await` or `return` (#148, #196, #200)
+ * add JSDoc types based on `@types/koa` (#150, #197)
+ * test with `node:test` on Node.js 18, 20, 22 and 24 in GitHub Actions (#181)
+ * add the LICENSE file (#110)
+
 4.1.0 / 2018-05-22
 ==================
 

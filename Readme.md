@@ -19,6 +19,8 @@ npm install koa-compose
 
 - [@jonathanong](https://github.com/jonathanong) (lead) · [@jongleberry](https://twitter.com/jongleberry) on X
 
+[Release instructions](.github/RELEASING.md)
+
 ## API
 
 ### `compose(...middleware)`
