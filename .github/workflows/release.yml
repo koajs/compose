@@ -190,5 +190,5 @@ jobs:
           [[ "$MARK_LATEST" == true || "$MARK_LATEST" == false ]] || exit 1
           args=(--verify-tag --generate-notes --title "$GITHUB_REF_NAME" --latest="$MARK_LATEST")
           if [[ "$DIST_TAG" != latest ]]; then args+=(--prerelease); fi
-          if [[ "$GITHUB_REF_NAME" == v4.3.0 ]]; then args+=(--notes-start-tag 4.1.0); fi
+          if [[ "$GITHUB_REF_NAME" == v4.3.1 ]]; then args+=(--notes-start-tag 4.1.0); fi
           gh release create "$GITHUB_REF_NAME" "${args[@]}"

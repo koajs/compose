@@ -1,13 +1,14 @@
 
-Releases after 4.3.0 are listed on
+Releases after 4.3.1 are listed on
 [GitHub Releases](https://github.com/koajs/compose/releases).
 
-4.3.0
+4.3.1
 =====
 
 Changes since 4.1.0. Version [4.2.0](https://www.npmjs.com/package/koa-compose/v/4.2.0)
 was deprecated after it broke updates to flat middleware arrays (#106).
-That change was reverted.
+That change was reverted. The [4.3.0 release](https://github.com/koajs/compose/actions/runs/50449760851)
+stopped before publishing to npm.
 
  * accept middleware as separate arguments as well as an array, for example
    `compose(a, b, c)` and `compose(a, [b, [c]])`. Calling `compose` with

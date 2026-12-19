@@ -6,13 +6,13 @@ Start on a clean, up-to-date `master` with `origin` set to `koajs/compose`.
 ```sh
 npm ci
 npm run release:check
-npm run release:minor:dry
+npm run release:patch:dry
 ```
 
-The preview shows 4.3.0 when the current version is 4.2.0. Run
-`npm run release:minor` to bump the version and lockfile with release-it,
-open a PR and wait up to 90 minutes for checks and approval. The command
-squash-merges the PR and tags the merged commit.
+With 4.3.0 in `package.json`, the patch preview shows 4.3.1. Run
+`npm run release:patch` from `master`. It creates `release/v4.3.1`, bumps the
+version and lockfile with release-it, and opens a PR. It waits up to 90 minutes
+for checks and approval, then squash-merges the PR and tags the merged commit.
 
 Use `release:patch`, `release:minor` or `release:major` for stable releases.
 `release:alpha` and `release:beta` use separate npm tags. Append `:dry`
@@ -55,10 +55,17 @@ Verify the tag rulesets, administrator bypass setting and npm publisher separate
   checks. Squash-merge once approved, then run `git switch master` and
   `git pull --ff-only origin master` before tagging.
 - **Merged PR missing a tag.** From updated `master`, run
-  `npm run release:tag -- 4.3.0` with the missing version. This tags the original
+  `npm run release:tag -- 4.3.1` with the missing version. This tags the original
   merge even if `master` has advanced. Omitting the version uses `package.json`.
 - **Draft GitHub release.** Review and publish the draft before retrying.
   Leave Latest unchecked if a newer version has shipped.
-- **Tag pushed but a job failed.** Fix the cause and select **Re-run failed jobs**
-  in the original Actions run. This rebuilds the tarball if `pack` failed.
+- **A job failed after tagging.** Check `npm view koa-compose versions --json`
+  to see whether npm already has the version. If the tagged code is correct,
+  fix the cause and select **Re-run failed jobs** in the original Actions run.
   Both publishing jobs recheck npm and the tag before proceeding.
+- **The tagged script or workflow needs a fix.** [Reruns use the original
+  commit](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs).
+  Leave the tag in place. If the version never reached npm, merge the fix into
+  `master` and start a new patch release. For example, rerunning `v4.3.0`
+  cannot pick up the [self-review fix](https://github.com/koajs/compose/pull/210)
+  merged after that tag.
