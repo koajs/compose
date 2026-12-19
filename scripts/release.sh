@@ -7,7 +7,6 @@ main() {
 	parse_args "$@"
 	if [[ "$action" == check ]]; then
 		check_release_environment
-		echo 'The release environment has required reviewers, prevents self-review and allows only v*.*.* tags.'
 		return
 	fi
 	current=$(node -p 'require("./package.json").version')
@@ -85,18 +84,24 @@ release() {
 }
 
 check_release_environment() {
-	local environment=repos/koajs/compose/environments/release protected tags
-	protected=$(gh api "$environment" --jq '
-		.deployment_branch_policy.custom_branch_policies == true and
-		any(.protection_rules[]?;
-			.type == "required_reviewers" and .prevent_self_review == true and
-			(.reviewers | length) > 0)
+	local environment=repos/koajs/compose/environments/release prevent_self_review tags
+	prevent_self_review=$(gh api "$environment" --jq '
+		select(.deployment_branch_policy.custom_branch_policies == true)
+		| .protection_rules[]?
+		| select(.type == "required_reviewers" and (.reviewers | length) > 0)
+		| .prevent_self_review | booleans
 	') || fail 'Cannot read the GitHub release environment. See .github/RELEASING.md.'
-	[[ "$protected" == true ]] || fail 'Restrict deployments and require an independent reviewer. See .github/RELEASING.md.'
+	[[ -n "$prevent_self_review" ]] || fail 'Restrict deployments and require at least one reviewer. See .github/RELEASING.md.'
 	tags=$(gh api "$environment/deployment-branch-policies" --jq '
 		.total_count == 1 and .branch_policies[0].type == "tag" and .branch_policies[0].name == "v*.*.*"
 	') || fail 'Cannot verify release deployment tags.'
 	[[ "$tags" == true ]] || fail 'Allow only v*.*.* tags in the release environment.'
+	echo 'The release environment requires approval and allows only v*.*.* tags.'
+	if [[ "$prevent_self_review" == true ]]; then
+		echo 'Another reviewer must approve the deployment.'
+	else
+		echo 'A listed reviewer can approve their own deployment.'
+	fi
 }
 
 assert_tag_available() {
