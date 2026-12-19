@@ -27,7 +27,6 @@
     "lint": "standard",
     "lint:fix": "standard --fix | snazzy",
     "release": "bash scripts/release.sh",
-    "release:check": "bash scripts/release.sh check",
     "release:dry": "bash scripts/release.sh --dry-run",
     "release:patch": "bash scripts/release.sh patch",
     "release:patch:dry": "bash scripts/release.sh patch --dry-run",

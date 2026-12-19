@@ -26,7 +26,7 @@ npm install koa-compose
 ### `compose(...middleware)`
 
 `compose` combines an array of functions into a single Koa middleware function.
-Arrays can be nested. Starting in 4.3.0, you can also pass functions and arrays
+Arrays can be nested. Starting in 4.3.1, you can also pass functions and arrays
 as separate arguments.
 
 ```js

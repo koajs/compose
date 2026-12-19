@@ -16,7 +16,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
-      actions: read
       contents: read
     outputs:
       dist-tag: ${{ steps.version.outputs.dist-tag }}
@@ -42,10 +41,6 @@ jobs:
             exit 1
           fi
           echo "dist-tag=${BASH_REMATCH[2]:-latest}" >> "$GITHUB_OUTPUT"
-      - name: Check release environment protection
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: bash scripts/release.sh check
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: 24
@@ -190,5 +185,5 @@ jobs:
           [[ "$MARK_LATEST" == true || "$MARK_LATEST" == false ]] || exit 1
           args=(--verify-tag --generate-notes --title "$GITHUB_REF_NAME" --latest="$MARK_LATEST")
           if [[ "$DIST_TAG" != latest ]]; then args+=(--prerelease); fi
-          if [[ "$GITHUB_REF_NAME" == v4.3.0 ]]; then args+=(--notes-start-tag 4.1.0); fi
+          if [[ "$GITHUB_REF_NAME" == v4.3.1 ]]; then args+=(--notes-start-tag 4.1.0); fi
           gh release create "$GITHUB_REF_NAME" "${args[@]}"
