@@ -5,7 +5,7 @@
     "type": "git",
     "url": "git+https://github.com/koajs/compose.git"
   },
-  "version": "4.2.0",
+  "version": "4.3.0",
   "keywords": [
     "koa",
     "middleware",
@@ -49,7 +49,9 @@
       "commitMessage": "chore(release): v${version}",
       "tag": false,
       "pushRepo": "origin",
-      "pushArgs": ["--no-follow-tags"]
+      "pushArgs": [
+        "--no-follow-tags"
+      ]
     },
     "npm": {
       "publish": false
