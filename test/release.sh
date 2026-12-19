@@ -43,10 +43,13 @@ BASH
 test_environment() {
 	export RELEASE_ENVIRONMENT='{"deployment_branch_policy":{"custom_branch_policies":true},"protection_rules":[{"type":"required_reviewers","prevent_self_review":true,"reviewers":[{}]}]}'
 	export DEPLOYMENTS='{"total_count":1,"branch_policies":[{"type":"tag","name":"v*.*.*"}]}'
-	npm run release:check
+	npm run release:check | grep -F 'Another reviewer must approve the deployment.'
+	RELEASE_ENVIRONMENT=$(jq -c '.protection_rules[0].prevent_self_review = false' <<<"$RELEASE_ENVIRONMENT")
+	npm run release:check | grep -F 'A listed reviewer can approve their own deployment.'
 	expect_blocked '.protection_rules = []'
 	expect_blocked '.protection_rules[0].reviewers = []'
-	expect_blocked '.protection_rules[0].prevent_self_review = false'
+	expect_blocked 'del(.protection_rules[0].prevent_self_review)'
+	expect_blocked '.deployment_branch_policy.custom_branch_policies = false'
 	expect_blocked '.branch_policies[0].type = "branch"'
 	expect_blocked '.total_count = 2'
 }
@@ -54,14 +57,14 @@ test_environment() {
 expect_blocked() (
 	local change=${1:?}
 	case "$change" in
-	.protection_rules*) RELEASE_ENVIRONMENT=$(jq -c "$change" <<<"$RELEASE_ENVIRONMENT") ;;
-	*) DEPLOYMENTS=$(jq -c "$change" <<<"$DEPLOYMENTS") ;;
+	.branch_policies* | .total_count*) DEPLOYMENTS=$(jq -c "$change" <<<"$DEPLOYMENTS") ;;
+	*) RELEASE_ENVIRONMENT=$(jq -c "$change" <<<"$RELEASE_ENVIRONMENT") ;;
 	esac
 	if bash scripts/release.sh check >"$work/log" 2>&1; then
 		echo "Release check accepted $change" >&2
 		exit 1
 	fi
-	grep -Eq 'independent reviewer|Allow only' "$work/log"
+	grep -Eq 'at least one reviewer|Allow only' "$work/log"
 )
 
 test_release_pr() (
