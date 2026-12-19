@@ -7,7 +7,7 @@ main() {
 	extract_check publish
 	extract_check github-release
 	mock_github
-	test_environment
+	test_publish_environment
 	test_release_pr
 	npm run release:tag:dry -- 4.1.0 | grep -F 'v4.1.0'
 	cd "$work"
@@ -27,8 +27,6 @@ mock_github() {
 set -euo pipefail
 [[ "$1" == api && "$3" == --jq ]]
 case "$2" in
-repos/koajs/compose/environments/release) data=$RELEASE_ENVIRONMENT ;;
-repos/koajs/compose/environments/release/deployment-branch-policies) data=$DEPLOYMENTS ;;
 repos/koajs/compose/commits/refs/tags/v4.3.0)
     [[ "$target" != missing ]]
     data=$(jq -n --arg sha "$target" '{sha: $sha}') ;;
@@ -40,50 +38,75 @@ BASH
 	export PATH="$work:$PATH"
 }
 
-test_environment() {
-	export RELEASE_ENVIRONMENT='{"deployment_branch_policy":{"custom_branch_policies":true},"protection_rules":[{"type":"required_reviewers","prevent_self_review":true,"reviewers":[{}]}]}'
-	export DEPLOYMENTS='{"total_count":1,"branch_policies":[{"type":"tag","name":"v*.*.*"}]}'
-	npm run release:check | grep -F 'Another reviewer must approve the deployment.'
-	RELEASE_ENVIRONMENT=$(jq -c '.protection_rules[0].prevent_self_review = false' <<<"$RELEASE_ENVIRONMENT")
-	npm run release:check | grep -F 'A listed reviewer can approve their own deployment.'
-	expect_blocked '.protection_rules = []'
-	expect_blocked '.protection_rules[0].reviewers = []'
-	expect_blocked 'del(.protection_rules[0].prevent_self_review)'
-	expect_blocked '.deployment_branch_policy.custom_branch_policies = false'
-	expect_blocked '.branch_policies[0].type = "branch"'
-	expect_blocked '.total_count = 2'
+test_publish_environment() {
+	yq -e '.jobs.publish.environment == "release" and
+		([.jobs.pack.steps[].env.GH_TOKEN] | all_c(. == null))' .github/workflows/release.yml
 }
-
-expect_blocked() (
-	local change=${1:?}
-	case "$change" in
-	.branch_policies* | .total_count*) DEPLOYMENTS=$(jq -c "$change" <<<"$DEPLOYMENTS") ;;
-	*) RELEASE_ENVIRONMENT=$(jq -c "$change" <<<"$RELEASE_ENVIRONMENT") ;;
-	esac
-	if bash scripts/release.sh check >"$work/log" 2>&1; then
-		echo "Release check accepted $change" >&2
-		exit 1
-	fi
-	grep -Eq 'at least one reviewer|Allow only' "$work/log"
-)
 
 test_release_pr() (
 	source scripts/release.sh
 	mock_pr_commands
-	local ready pending merged merge_sha delay=30
+	mock_branch_history
+	local ready pending unstable merged merge_sha delay=30
 	sleep() { SECONDS=$((SECONDS + delay)); }
-	ready='{"state":"OPEN","headRefOid":"original","baseRefName":"master","reviewDecision":"APPROVED","mergeStateStatus":"CLEAN","statusCheckRollup":[{"workflowName":"Node.js CI","status":"COMPLETED","conclusion":"SUCCESS"}]}'
-	pending=$(jq -c '.reviewDecision = "REVIEW_REQUIRED" | .mergeStateStatus = "BLOCKED"' <<<"$ready")
+	ready='{"state":"OPEN","headRefOid":"original","baseRefName":"master","baseRefOid":"base","mergeStateStatus":"CLEAN"}'
+	pending=$(jq -c '.mergeStateStatus = "BLOCKED"' <<<"$ready")
+	unstable=$(jq -c '.mergeStateStatus = "UNSTABLE"' <<<"$ready")
 	merged=$(jq -c '.state = "MERGED" | .mergeCommit.oid = "squash"' <<<"$ready")
-	wait_for_release_pr example original < <(printf '%s\n' "$pending" "$ready" "$ready" "$merged")
-	[[ "$(cat "$work/merges")" == 'pr merge example --squash --match-head-commit original' ]]
-	[[ "$merge_sha" == squash ]]
-	: >"$work/merges"
+	expect_merge original "$pending" "$ready" "$ready" "$merged"
+	expect_merge original "$unstable" "$merged"
 	wait_for_release_pr example original <<<"$merged"
+	[[ "$merge_sha" == squash ]]
+	test_branch_update "$ready" "$merged"
 	delay=5400
 	test_blocked_prs "$ready"
 	[[ ! -s "$work/merges" ]]
 )
+
+expect_merge() {
+	local commit=${1:?}
+	shift
+	wait_for_release_pr example original < <(printf '%s\n' "$@")
+	[[ "$(cat "$work/merges")" == "pr merge example --squash --match-head-commit $commit" ]]
+	: >"$work/merges"
+}
+
+test_branch_update() {
+	local ready=${1:?} merged=${2:?} behind updated update_parents='original base'
+	behind=$(jq -c '.mergeStateStatus = "BEHIND"' <<<"$ready")
+	updated=$(jq -c '.headRefOid = "updated"' <<<"$ready")
+	merged=$(jq -c '.headRefOid = "updated"' <<<"$merged")
+	expect_merge updated "$behind" "$behind" "$updated" "$merged"
+	[[ "$(cat "$work/updates")" == 'pr update-branch example' ]]
+	update_parents='original newer'
+	updated=$(jq -c '.baseRefOid = "newest"' <<<"$updated")
+	expect_merge updated "$behind" "$updated" "$merged"
+	expect_rejected_update 'changed base' "$behind" "$updated"
+	expect_rejected_update 'original older' "$behind" "$updated"
+	expect_rejected_update 'original unrelated' "$behind" "$updated"
+}
+
+expect_rejected_update() {
+	local update_parents=${1:?}
+	shift
+	if (wait_for_release_pr example original < <(printf '%s\n' "$@")) >"$work/log" 2>&1; then
+		echo "Accepted unexpected parents: $update_parents" >&2
+		exit 1
+	fi
+	grep -Fq 'Unexpected branch update' "$work/log"
+	[[ ! -s "$work/merges" ]]
+}
+
+mock_branch_history() {
+	git() {
+		case "$*" in
+		'fetch origin master') return 0 ;;
+		'merge-base --is-ancestor base newer' | 'merge-base --is-ancestor base unrelated') return 0 ;;
+		'merge-base --is-ancestor newer origin/master' | 'merge-base --is-ancestor older origin/master') return 0 ;;
+		*) return 1 ;;
+		esac
+	}
+}
 
 mock_pr_commands() {
 	gh() {
@@ -94,18 +117,23 @@ mock_pr_commands() {
 			jq -r "$7" <<<"$response"
 			;;
 		'pr merge') echo "$*" >>"$work/merges" ;;
+		'pr update-branch') echo "$*" >>"$work/updates" ;;
+		'api repos/koajs/compose/commits/updated')
+			jq -nr --arg parents "$update_parents" '{parents: ($parents | split(" ") | map({sha: .}))}' | jq -r "$4"
+			;;
 		*) exit 1 ;;
 		esac
 	}
 }
 
 test_blocked_prs() {
-	expect_stopped "$1" '.reviewDecision = "REVIEW_REQUIRED"' 'Timed out'
 	expect_stopped "$1" '.mergeStateStatus = "BLOCKED"' 'Timed out'
+	expect_stopped "$1" '.mergeStateStatus = "UNKNOWN"' 'Timed out'
+	expect_stopped "$1" '.mergeStateStatus = "DIRTY"' 'Merge conflict'
 	expect_stopped "$1" '.headRefOid = "changed"' 'head changed'
+	expect_stopped "$1" '.baseRefName = "other"' 'no longer targets master'
 	expect_stopped "$1" '.state = "CLOSED"' 'closed without merging'
-	expect_stopped "$1" '.reviewDecision = "CHANGES_REQUESTED"' 'Changes requested'
-	expect_stopped "$1" '.statusCheckRollup[0].conclusion = "FAILURE"' 'Checks failed'
+	expect_stopped "$1" '.state = "MERGED"' 'Missing merge commit'
 }
 
 expect_stopped() {

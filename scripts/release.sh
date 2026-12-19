@@ -5,10 +5,6 @@ main() {
 	if [[ "${BASH_SOURCE[0]}" != "$0" ]]; then return; fi
 	local action='' dry="${npm_config_dry_run:-false}" current version requested=''
 	parse_args "$@"
-	if [[ "$action" == check ]]; then
-		check_release_environment
-		return
-	fi
 	current=$(node -p 'require("./package.json").version')
 	version=$(release_version)
 	[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta)\.[0-9]+)?$ ]] || fail 'Invalid version.'
@@ -24,7 +20,7 @@ parse_args() {
 	for arg in "$@"; do
 		case "$arg" in
 		--dry-run) dry=true ;;
-		check | patch | minor | major | alpha | beta | tag)
+		patch | minor | major | alpha | beta | tag)
 			[[ -z "$action" ]] || fail 'Choose one release type.'
 			action=$arg
 			;;
@@ -59,7 +55,7 @@ release_version() {
 preview() {
 	if [[ "$action" != tag ]]; then
 		release-it "$version" --no-git --ci --dry-run
-		echo "Would push release/v$version, open a PR into master, wait for checks and approval, then squash-merge."
+		echo "Would push release/v$version, open a PR into master, then squash-merge when GitHub allows it."
 	elif git show-ref --verify --quiet "refs/tags/v$version"; then
 		echo "v$version already exists locally. Only a tag matching the merged release PR can be pushed."
 		return
@@ -73,7 +69,6 @@ release() {
 	changes=$(git status --porcelain)
 	[[ -z "$changes" ]] || fail 'Working tree must be clean.'
 	gh auth status --active >/dev/null
-	check_release_environment
 	git fetch origin master
 	[[ "$(git rev-parse HEAD)" == "$(git rev-parse origin/master)" ]] || fail 'Update master first.'
 	if [[ "$action" != tag ]]; then
@@ -81,27 +76,6 @@ release() {
 		create_release_pr
 	fi
 	tag_release
-}
-
-check_release_environment() {
-	local environment=repos/koajs/compose/environments/release prevent_self_review tags
-	prevent_self_review=$(gh api "$environment" --jq '
-		select(.deployment_branch_policy.custom_branch_policies == true)
-		| .protection_rules[]?
-		| select(.type == "required_reviewers" and (.reviewers | length) > 0)
-		| .prevent_self_review | booleans
-	') || fail 'Cannot read the GitHub release environment. See .github/RELEASING.md.'
-	[[ -n "$prevent_self_review" ]] || fail 'Restrict deployments and require at least one reviewer. See .github/RELEASING.md.'
-	tags=$(gh api "$environment/deployment-branch-policies" --jq '
-		.total_count == 1 and .branch_policies[0].type == "tag" and .branch_policies[0].name == "v*.*.*"
-	') || fail 'Cannot verify release deployment tags.'
-	[[ "$tags" == true ]] || fail 'Allow only v*.*.* tags in the release environment.'
-	echo 'The release environment requires approval and allows only v*.*.* tags.'
-	if [[ "$prevent_self_review" == true ]]; then
-		echo 'Another reviewer must approve the deployment.'
-	else
-		echo 'A listed reviewer can approve their own deployment.'
-	fi
 }
 
 assert_tag_available() {
@@ -119,7 +93,7 @@ create_release_pr() {
 	release-it "$version" --ci
 	head=$(git rev-parse HEAD)
 	pr=$(gh pr create --base master --head "$branch" --title "chore(release): v$version" \
-		--body "Release koa-compose@$version. After checks and approval, the release command squash-merges this PR and tags the merge.")
+		--body "Release koa-compose@$version. The release command squash-merges this PR when GitHub allows it and tags the merge.")
 	echo "$pr"
 	wait_for_release_pr "$pr" "$head"
 	git switch master
@@ -128,59 +102,67 @@ create_release_pr() {
 
 wait_for_release_pr() {
 	local url=${1:?} expected=${2:?} deadline=$((SECONDS + 90 * 60)) submitted=false
-	local snapshot head base state review readiness checks
-	echo "Waiting for checks and approval on $url"
+	local snapshot head base base_sha state readiness updating=''
+	echo "Waiting for GitHub to allow merging $url"
 	while ((SECONDS < deadline)); do
 		snapshot=$(release_pr_status "$url")
-		read -r head base state review readiness checks merge_sha <<<"$snapshot"
+		read -r head base base_sha state readiness merge_sha <<<"$snapshot"
 		validate_release_pr
 		if [[ "$state" == MERGED ]]; then return; fi
-		if ready_to_merge; then
-			gh pr merge "$url" --squash --match-head-commit "$expected"
-			submitted=true
-			continue
-		fi
+		advance_release_pr
 		sleep 30
 	done
 	fail "Timed out waiting for $url. See .github/RELEASING.md for recovery."
 }
 
 release_pr_status() {
-	gh pr view "$1" --json headRefOid,baseRefName,state,reviewDecision,mergeStateStatus,statusCheckRollup,mergeCommit --jq '
-		def passed:
-			(.conclusion // .state) == "SUCCESS" or
-			(.workflowName != "Node.js CI" and (.conclusion == "NEUTRAL" or .conclusion == "SKIPPED"));
-		def failed:
-			.state == "FAILURE" or .state == "ERROR" or (.status == "COMPLETED" and (passed | not));
-		def checks:
-			if any(.statusCheckRollup[]; failed) then "FAILED"
-			elif any(.statusCheckRollup[]; .workflowName == "Node.js CI")
-				and all(.statusCheckRollup[]; passed) then "PASSED"
-			else "PENDING" end;
-		[.headRefOid, .baseRefName, .state, (.reviewDecision // "PENDING"),
-			(.mergeStateStatus // "UNKNOWN"), checks, .mergeCommit.oid] | @tsv'
+	gh pr view "$1" --json headRefOid,baseRefName,baseRefOid,state,mergeStateStatus,mergeCommit --jq '
+		[.headRefOid, .baseRefName, .baseRefOid, .state, (.mergeStateStatus // "UNKNOWN"), .mergeCommit.oid] | @tsv'
+}
+
+validate_branch_update() {
+	local parents previous merged_base
+	parents=$(gh api "repos/koajs/compose/commits/$head" --jq '
+		select(.parents | length == 2) | [.parents[].sha] | @tsv')
+	read -r previous merged_base <<<"$parents"
+	[[ "$previous" == "$expected" ]] || fail "Unexpected branch update on $url."
+	if [[ "$merged_base" == "$updating" ]]; then return; fi
+
+	# master can advance both before the update and before the next poll.
+	git fetch origin master
+	git merge-base --is-ancestor "$updating" "$merged_base" || fail "Unexpected branch update on $url."
+	git merge-base --is-ancestor "$merged_base" origin/master || fail "Unexpected branch update on $url."
 }
 
 validate_release_pr() {
-	[[ "$head" == "$expected" ]] || fail "Release PR head changed on $url."
-	[[ "$base" == master ]] || fail "Release PR no longer targets master on $url."
-	[[ "$state" != CLOSED ]] || fail "Release PR closed without merging on $url."
-	[[ "$checks" != FAILED ]] || fail "Checks failed on $url."
-	[[ "$review" != CHANGES_REQUESTED ]] || fail "Changes requested on $url."
-	[[ "$readiness" != DIRTY ]] || fail "Merge conflict on $url."
-	[[ "$readiness" != BEHIND ]] || fail "Update the release branch on $url."
-	if [[ "$state" == MERGED ]]; then
-		[[ "$review" == APPROVED ]] || fail "Cannot verify approval for merged PR $url."
-		[[ "$checks" == PASSED ]] || fail "Cannot verify checks for merged PR $url."
+	if [[ "$head" != "$expected" ]]; then
+		[[ -n "$updating" ]] || fail "Release PR head changed on $url."
+		validate_branch_update
+		expected=$head
+		updating=''
 	fi
+	[[ "$base" == master ]] || fail "Release PR no longer targets master on $url."
+	if [[ "$state" == MERGED ]]; then
+		[[ -n "$merge_sha" ]] || fail "Missing merge commit for $url."
+		return
+	fi
+	[[ "$state" == OPEN ]] || fail "Release PR closed without merging on $url."
+	[[ "$readiness" != DIRTY ]] || fail "Merge conflict on $url."
 }
 
-ready_to_merge() {
-	[[ "$state" == OPEN ]] || return 1
-	[[ "$submitted" == false ]] || return 1
-	[[ "$checks" == PASSED ]] || return 1
-	[[ "$review" == APPROVED ]] || return 1
-	[[ "$readiness" == CLEAN ]]
+advance_release_pr() {
+	if [[ "$submitted" == true ]]; then return; fi
+	if [[ -n "$updating" ]]; then return; fi
+	case "$readiness" in
+	CLEAN | UNSTABLE)
+		gh pr merge "$url" --squash --match-head-commit "$expected"
+		submitted=true
+		;;
+	BEHIND)
+		gh pr update-branch "$url"
+		updating=$base_sha
+		;;
+	esac
 }
 
 tag_release() {
