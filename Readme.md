@@ -11,13 +11,9 @@
 
 ## Installation
 
-`koa-compose` v5 requires Node.js 22 or later.
-
 ```sh
 npm install koa-compose
 ```
-
-For Node.js 18 or 20, install `koa-compose@4`.
 
 ## Maintainers
 
