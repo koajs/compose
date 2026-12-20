@@ -1,8 +1,9 @@
 import type compose = require('./index')
 
 type Middleware = compose.Middleware<unknown>
+type Dispatch = <C>(ctx: C, next?: compose.Middleware<C>) => Promise<unknown>
 
-export const composeSlim = (middleware: Middleware[]): compose.ComposedMiddleware<unknown> => (ctx, next) => {
+export const composeSlim = (middleware: Middleware[]): Dispatch => (ctx, next) => {
   let index = -1
   const result = dispatch(0)
   return result
