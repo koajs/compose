@@ -24,6 +24,10 @@ jobs:
     - run: npm ci
     - run: npm run lint
     - run: npm run test:coverage
+    - name: Check coverage sources
+      run: |
+        grep -Fx 'SF:index.ts' coverage/lcov.info
+        grep -Fx 'SF:dispatch.ts' coverage/lcov.info
     - name: Check package contents
       if: matrix.node-version == '24.x'
       run: |
