@@ -49,6 +49,24 @@ If you pass a single flat array, later changes to it affect subsequent calls.
 TypeScript declarations are included. Use `import compose = require('koa-compose')`
 to infer the combined middleware context in all three examples.
 
+For a stack marked `as const`, a typed result gives inline callbacks their context.
+
+```ts
+import type Koa = require('koa')
+import compose = require('koa-compose')
+
+type State = { user: string }
+declare const auth: Koa.Middleware<State>
+
+const handler: Koa.Middleware<State> = compose([
+  auth,
+  [(ctx, next) => {
+    ctx.state.user = ctx.state.user.trim()
+    return next()
+  }]
+] as const)
+```
+
 With `NODE_ENV=development`, `koa-compose` warns if middleware finishes before
 `next()` settles, usually because an `await` or `return` is missing.
 

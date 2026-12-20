@@ -16,6 +16,7 @@ it('rejects invalid mapper indices', () => {
 
 it('rejects mismatched mapper arguments', () => {
   const stack = [() => {}]
+  assert.throws(() => compose(stack, 0, undefined), TypeError)
   assert.throws(() => compose(stack, 0, {}), TypeError)
   assert.throws(() => compose(stack, 0, [() => {}]), TypeError)
   assert.throws(() => compose(stack, 0, [stack], null), TypeError)

@@ -12,6 +12,15 @@ declare const trace: Koa.Middleware<{ id: number }, { log(): void }, unknown>
 const flat = compose([auth, trace])
 const variadic = compose(auth, trace)
 const nested = compose(auth, [[trace]])
+const readonlyKoa: typeof flat = compose([auth, [trace, (ctx, next) => {
+  ctx.state.user.toUpperCase()
+  ctx.state.id.toFixed()
+  ctx.login()
+  ctx.log()
+  expectFalse<IsAny<typeof ctx.state.user | typeof ctx.state.id>>()
+  const pending = next()
+  return pending
+}]] as const)
 declare const ctx: Parameters<typeof flat | typeof variadic | typeof nested>[0]
 
 ctx.state.user.toUpperCase()
@@ -24,6 +33,7 @@ expectFalse<IsAny<typeof ctx.state.user | typeof ctx.state.id | typeof ctx.body>
 flat(ctx)
 variadic(ctx, () => Promise.resolve())
 nested(ctx)
+readonlyKoa(ctx)
 
 declare const first: compose.Middleware<{ first: string }>
 declare const second: compose.Middleware<{ second: number }>
@@ -31,6 +41,10 @@ const run = compose([first, [second]] as const)
 const result = run({ first: 'a', second: 2 })
 expectFalse<IsAny<Awaited<typeof result>>>()
 run({ first: 'a', second: 2 }, () => 0)
+run({ first: 'a', second: 2, count: 0 }, ctx => {
+  ctx.count++
+  expectFalse<IsAny<typeof ctx.count>>()
+})
 run({ first: 'a', second: 2 }, (ctx, next) => {
   ctx.first.toUpperCase()
   ctx.second.toFixed()
@@ -55,6 +69,17 @@ const nestedInline = compose([first, [(ctx, next) => {
 }]])
 nestedInline({ first: 'a' })
 
+const readonlyInline = compose([first, [second, (ctx, next) => {
+  ctx.first.toUpperCase()
+  ctx.second.toFixed()
+  expectFalse<IsAny<typeof ctx.first | typeof ctx.second>>()
+  const pending = next()
+  return pending
+}]] as const) satisfies typeof run
+readonlyInline({ first: 'a', second: 2 })
+expectFalse<Accepts<typeof readonlyInline, [{ first: string }]>>()
+expectFalse<Accepts<typeof readonlyInline, [{ second: number }]>>()
+
 const combined = compose(first, (ctx, next) => {
   ctx.first.toUpperCase()
   ctx.second.toFixed()
@@ -70,6 +95,7 @@ compose([first, (ctx: { second: number }) => ctx.second])({ first: 'a', second: 
 expectFalse<Accepts<typeof compose, [typeof first, [[false]]]>>()
 
 const stacks = [[first], [first]]
+expectFalse<Accepts<typeof compose, [typeof stacks[number], number, undefined]>>()
 const [mapped] = stacks.map(compose)
 const [from] = Array.from(stacks, compose)
 mapped({ first: 'a' })
