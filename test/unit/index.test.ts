@@ -5,7 +5,7 @@ import compose = require('../..')
 
 type Middleware = compose.Middleware<unknown>
 
-function testBaseFunctionality () {
+function testBaseFunctionality() {
   testMappers()
   testStackUpdates()
   testOrder()
@@ -18,7 +18,7 @@ function testBaseFunctionality () {
   testDuplicateNext()
 }
 
-function testMappers () {
+function testMappers() {
   it('should keep each stack live when passed to map', async () => {
     const stacks = [[() => 'first'], [() => 'second']]
     const [first, second] = stacks.map(compose)
@@ -38,14 +38,16 @@ function testMappers () {
   })
 }
 
-function testStackUpdates () {
+function testStackUpdates() {
   it('should run middleware added between calls to the same composition', async () => {
     const stack: Middleware[] = []
     const run = compose(stack)
     let calls = 0
 
     await run({})
-    stack[0] = () => { calls++ }
+    stack[0] = () => {
+      calls++
+    }
     await run({})
 
     assert.strictEqual(calls, 1)
@@ -70,14 +72,16 @@ function testStackUpdates () {
   })
 }
 
-function testOrder () {
+function testOrder() {
   it('should compose functions and nested arrays in argument order', async () => {
     type Step = compose.Middleware<{ value: string }>
     const first: Step = async (ctx, next) => {
       ctx.value = 'first'
       await next()
     }
-    const second: Step = ctx => { ctx.value += ' second' }
+    const second: Step = (ctx) => {
+      ctx.value += ' second'
+    }
     const ctx = { value: '' }
 
     await compose(first, [[second]])(ctx)
@@ -110,7 +114,7 @@ function testOrder () {
   })
 }
 
-function record (start: number, end: number): compose.Middleware<{ order: number[] }> {
+function record(start: number, end: number): compose.Middleware<{ order: number[] }> {
   return async ({ order }, next) => {
     order[order.length] = start
     await wait(1)
@@ -120,7 +124,7 @@ function record (start: number, end: number): compose.Middleware<{ order: number
   }
 }
 
-function testStackLengths () {
+function testStackLengths() {
   it('should create next functions that return a Promise', async () => {
     const results: Promise<unknown>[] = []
     const middleware: Middleware = (ctx, next) => {
@@ -131,7 +135,7 @@ function testStackLengths () {
     const stack = Array<Middleware>(5).fill(middleware)
     await compose(stack)({})
     assert.strictEqual(results.length, stack.length)
-    results.forEach(result => assert(result instanceof Promise))
+    results.forEach((result) => assert(result instanceof Promise))
   })
 
   it('should work with 0 middleware', async () => {
@@ -142,13 +146,15 @@ function testStackLengths () {
   })
 }
 
-function testMiddlewareLookup () {
+function testMiddlewareLookup() {
   it('should work when yielding at the end of the stack', async () => {
     let called = false
-    const run = compose([async (ctx, next) => {
-      await next()
-      called = true
-    }])
+    const run = compose([
+      async (ctx, next) => {
+        await next()
+        called = true
+      }
+    ])
     await run({})
     assert(called)
   })
@@ -158,7 +164,7 @@ function testMiddlewareLookup () {
     const error = new Error('middleware lookup failed')
     let read = false
     Object.defineProperty(stack, 0, {
-      get () {
+      get() {
         if (read) throw error
         read = true
         return () => {}
@@ -166,7 +172,7 @@ function testMiddlewareLookup () {
     })
 
     const run = compose(stack)
-    await assert.rejects(run({}), err => err === error)
+    await assert.rejects(run({}), (err) => err === error)
   })
 
   it('should keep the context', async () => {
@@ -179,40 +185,54 @@ function testMiddlewareLookup () {
   })
 }
 
-function testErrors () {
+function testErrors() {
   it('should reject on errors in middleware', async () => {
-    const run = compose([() => { throw new Error() }])
+    const run = compose([
+      () => {
+        throw new Error()
+      }
+    ])
     await assert.rejects(run({}), /Error/)
   })
 
   it('should catch downstream errors', async () => {
     const error = new Error('downstream')
-    const run = compose([async (ctx, next) => {
-      try {
-        await next()
-      } catch (err) {
-        assert.strictEqual(err, error)
-        return 'recovered'
-      }
-    }, () => Promise.reject(error)])
+    const run = compose([
+      async (ctx, next) => {
+        try {
+          await next()
+        } catch (err) {
+          assert.strictEqual(err, error)
+          return 'recovered'
+        }
+      },
+      () => Promise.reject(error)
+    ])
     assert.strictEqual(await run({}), 'recovered')
   })
 
   it('should handle errors in wrapped non-async functions', async () => {
-    const run = compose([(ctx, next) => next(), () => { throw new Error() }])
+    const run = compose([
+      (ctx, next) => next(),
+      () => {
+        throw new Error()
+      }
+    ])
     await assert.rejects(run({}), /Error/)
   })
 }
 
-function testComposition () {
+function testComposition() {
   // https://github.com/koajs/compose/pull/27#issuecomment-143109739
   it('should compose w/ other compositions', async () => {
     const called: number[] = []
-    const step = (n: number): Middleware => (ctx, next) => {
-      called[called.length] = n
-      const pending = next()
-      return pending
-    }
+    const step =
+      (n: number): Middleware =>
+      (ctx, next) => {
+        called[called.length] = n
+        const pending = next()
+        return pending
+      }
     const inner = compose([step(1), step(2)])
     await compose([inner, step(3)])({})
     assert.deepStrictEqual(called, [1, 2, 3])
@@ -237,10 +257,12 @@ function testComposition () {
   })
 }
 
-function testTerminalMiddleware () {
+function testTerminalMiddleware() {
   it('should compose w/ next', async () => {
     let called = false
-    await compose([])({}, () => { called = true })
+    await compose([])({}, () => {
+      called = true
+    })
     assert(called)
   })
 
@@ -279,14 +301,16 @@ function testTerminalMiddleware () {
   })
 }
 
-function testOverlappingCalls () {
+function testOverlappingCalls() {
   it('should track next() independently for overlapping calls', async () => {
     const pending = Promise.withResolvers<void>()
-    const run = compose([async (ctx, next) => {
-      await pending.promise
-      const result = next()
-      return result
-    }])
+    const run = compose([
+      async (ctx, next) => {
+        await pending.promise
+        const result = next()
+        return result
+      }
+    ])
     const first = run({}, () => 'first')
     const second = run({}, () => 'second')
     pending.resolve()
@@ -296,7 +320,7 @@ function testOverlappingCalls () {
   })
 }
 
-function testDuplicateNext () {
+function testDuplicateNext() {
   it('should reject a second next() without running downstream twice', async () => {
     let calls = 0
     const run = compose([
@@ -304,7 +328,9 @@ function testDuplicateNext () {
         await next()
         await next()
       },
-      () => { calls++ }
+      () => {
+        calls++
+      }
     ])
 
     await assert.rejects(run({}), /next\(\) called multiple times/)
@@ -328,8 +354,8 @@ function testDuplicateNext () {
   })
 }
 
-function testDevErrors () {
-  it('should warn when middleware returns before downstream finishes', async t => {
+function testDevErrors() {
+  it('should warn when middleware returns before downstream finishes', async (t) => {
     const warn = t.mock.method(process, 'emitWarning', () => {})
     await checkEarlyReturn()
     assert.strictEqual(warn.mock.callCount(), 1)
@@ -339,13 +365,13 @@ function testDevErrors () {
   })
 }
 
-async function checkSilentReturn (t: TestContext) {
+async function checkSilentReturn(t: TestContext) {
   const warn = t.mock.method(process, 'emitWarning', () => {})
   await checkEarlyReturn()
   assert.strictEqual(warn.mock.callCount(), 0)
 }
 
-async function checkEarlyReturn () {
+async function checkEarlyReturn() {
   const pending = Promise.withResolvers<string>()
   let downstream: Promise<unknown> | undefined
   const run = compose([
@@ -364,7 +390,7 @@ async function checkEarlyReturn () {
   assert.strictEqual(await downstream, 'downstream')
 }
 
-function useEnvironment (mode?: string) {
+function useEnvironment(mode?: string) {
   const original = process.env
 
   before(() => {

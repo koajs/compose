@@ -17,13 +17,18 @@ type MapperArgs<T> =
   | [stack: Stack<T>, index: number]
   | [stack: Stack<T>, index: number, stacks: readonly Stack<T>[]]
 
-type CombinedContext<Contexts extends readonly unknown[]> = {
-  [K in keyof Contexts]: compose.Middleware<Contexts[K]>
-}[number] extends compose.Middleware<infer C> ? C : never
+type CombinedContext<Contexts extends readonly unknown[]> =
+  {
+    [K in keyof Contexts]: compose.Middleware<Contexts[K]>
+  }[number] extends compose.Middleware<infer C>
+    ? C
+    : never
 
-type MiddlewareArgs<Contexts extends readonly unknown[]> = {
-  [K in keyof Contexts]: StackEntry<Contexts[K] & CombinedContext<Contexts>>
-} | readonly [MiddlewareArgs<Contexts>]
+type MiddlewareArgs<Contexts extends readonly unknown[]> =
+  | {
+      [K in keyof Contexts]: StackEntry<Contexts[K] & CombinedContext<Contexts>>
+    }
+  | readonly [MiddlewareArgs<Contexts>]
 
 const isArray: (value: unknown) => value is readonly unknown[] = Array.isArray
 
@@ -33,7 +38,7 @@ const compose = <C = unknown, Contexts extends readonly unknown[] = C[]>(
 ): compose.ComposedMiddleware<C & CombinedContext<Contexts>> => {
   const [first] = middleware
   const singleStack = isArray(first) && (middleware.length === 1 || isMapCall(middleware))
-  const stack = singleStack ? first : middleware as Stack<never>
+  const stack = singleStack ? first : (middleware as Stack<never>)
   const flat: compose.Middleware<never>[] = []
   const nested = collect(stack, flat)
   const funcs = (nested ? flat : stack) as Middleware[]
@@ -46,7 +51,7 @@ const compose = <C = unknown, Contexts extends readonly unknown[] = C[]>(
 /**
  * Array.from passes (stack, index). Array.prototype.map also passes the source array.
  */
-function isMapCall (args: readonly unknown[]) {
+function isMapCall(args: readonly unknown[]) {
   const [stack, index, stacks] = args
   const validIndex = typeof index === 'number' && Number.isSafeInteger(index) && index >= 0
   if (!validIndex) return false
@@ -56,7 +61,7 @@ function isMapCall (args: readonly unknown[]) {
 }
 
 /** Returns whether the stack contained nested arrays. */
-function collect (stack: Stack<never>, funcs: compose.Middleware<never>[]): boolean {
+function collect(stack: Stack<never>, funcs: compose.Middleware<never>[]): boolean {
   let nested = false
   for (const fn of stack) {
     if (isArray(fn)) {

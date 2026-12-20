@@ -3,7 +3,7 @@ import compose = require('../..')
 
 const pass: compose.Middleware<unknown> = (ctx, next) => next()
 
-async function benchmark () {
+async function benchmark() {
   const { Bench } = await import('tinybench')
   const bench = new Bench({ time: 500, throws: true })
 
@@ -20,7 +20,7 @@ async function benchmark () {
   table(bench.table())
 }
 
-function createRunner (mode: 'production' | 'development', stack: compose.Middleware<unknown>[]) {
+function createRunner(mode: 'production' | 'development', stack: compose.Middleware<unknown>[]) {
   const original = process.env
   try {
     process.env = { ...original, NODE_ENV: mode }
